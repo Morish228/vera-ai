@@ -7,6 +7,7 @@ CTA), and returns a fully-formed action dict — or None if the bot should stay 
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Optional
 
 import store
@@ -26,25 +27,52 @@ def _conv_id(merchant_id: str, suppression_key: str, trigger_id: str) -> str:
 def _template_params(fp: facts.FactPack, body: str) -> list[str]:
     # A sensible {{1}}/{{2}}/{{3}} decomposition for the first-touch template.
     who = fp.customer_name if fp.send_as == "merchant_on_behalf" else (fp.owner_first_name or fp.merchant_name)
-    anchor = (fp.cited_facts or fp.merchant_facts or fp.customer_facts or [""])[0]
+    anchor = (fp.cited_facts or fp.merchant_facts or fp.customer_facts or fp.social_proof or [""])[0]
     return [who or fp.merchant_name, anchor, fp.suggested_cta]
 
 
-def _generate(fp: facts.FactPack) -> dict:
-    """LLM-first, deterministic-template fallback, always validated."""
-    system = prompts.COMPOSE_SYSTEM
-    user = prompts.build_compose_user(fp)
+_HAS_NUMBER = re.compile(r"\d")
 
-    out = llm.complete_json(system, user) if llm.available() else None
-    if out and isinstance(out.get("body"), str):
-        body = validate.clean_body(out["body"])
-        if validate.acceptable(body):
-            return {
-                "body": body,
-                "cta": validate.normalize_cta(out.get("cta", ""), fp.suggested_cta),
-                "rationale": (out.get("rationale") or "").strip()[:400] or "Composed from resolved facts.",
-            }
-    # fallback
+
+def _has_verifiable_anchor(fp: facts.FactPack) -> bool:
+    """Did the resolver give us any numeric/dated anchor at all?"""
+    blob = " ".join(fp.cited_facts + fp.merchant_facts + fp.customer_facts + fp.social_proof)
+    return bool(_HAS_NUMBER.search(blob))
+
+
+def _evaluate(body: str, fp: facts.FactPack) -> tuple[bool, str]:
+    """Return (ok, repair_note). Enforces the operational floor + a specificity floor."""
+    if not body or len(body.strip()) < 15:
+        return False, "the message was empty or too short."
+    if validate.has_url(body):
+        return False, "remove the URL/link entirely — links are not allowed."
+    name = (fp.customer_name if fp.send_as == "merchant_on_behalf" else fp.owner_first_name)
+    if name and name.split()[0].lower() not in body.lower():
+        return False, f"address the recipient by name ({name.split()[0]})."
+    if _has_verifiable_anchor(fp) and not _HAS_NUMBER.search(body):
+        return False, "include at least one concrete number/date/price from the FACTS."
+    return True, ""
+
+
+def _generate(fp: facts.FactPack) -> dict:
+    """LLM-first with one repair retry, deterministic-template fallback, always validated."""
+    system = prompts.COMPOSE_SYSTEM
+    repair_note = ""
+    if llm.available():
+        for attempt in range(2):  # initial + one repair
+            user = prompts.build_compose_user(fp, repair_note)
+            out = llm.complete_json(system, user)
+            if out and isinstance(out.get("body"), str):
+                body = validate.clean_body(out["body"])
+                ok, note = _evaluate(body, fp)
+                if ok:
+                    return {
+                        "body": body,
+                        "cta": validate.normalize_cta(out.get("cta", ""), fp.suggested_cta),
+                        "rationale": (out.get("rationale") or "").strip()[:400] or "Composed from resolved facts.",
+                    }
+                repair_note = note
+    # deterministic fallback
     tpl = templates.render(fp)
     tpl["body"] = validate.clean_body(tpl["body"])
     tpl["cta"] = validate.normalize_cta(tpl.get("cta", ""), fp.suggested_cta)

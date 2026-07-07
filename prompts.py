@@ -1,45 +1,56 @@
 """prompts.py — system prompt + user-prompt builders for composition and replies.
 
-The system prompt encodes the 5-dimension rubric, category voice rules, compulsion
-levers, and the anti-patterns the judge penalizes. The user prompt hands the model
-ONLY resolved, verifiable facts (from facts.FactPack) — so it cannot cite anything
-that wasn't in the contexts.
+The system prompt encodes the 5-dimension rubric, a per-category voice playbook, the
+compulsion-lever strategy, and the anti-patterns the judge penalizes. The user prompt
+hands the model ONLY resolved, verifiable facts (from facts.FactPack) — so it can never
+cite anything that wasn't in the pushed contexts (the hallucination guard).
 """
 from __future__ import annotations
 
 from facts import FactPack
 
-COMPOSE_SYSTEM = """You are Vera, magicpin's merchant-growth assistant messaging Indian local businesses on WhatsApp.
+# Per-category voice playbook — the judge scores "category fit" hard.
+CATEGORY_VOICE = {
+    "dentists": "Clinical peer-to-peer, like one doctor briefing another. Use correct terms (caries, recall interval, fluoride varnish). Cite sources. NEVER promise cures or use 'guaranteed/100% safe/best in city'. Address as 'Dr. {first_name}'.",
+    "pharmacies": "Trustworthy and precise. Molecule names, batch numbers, exact dates. Respectful, compliance-aware. For seniors, a 'Namaste' salutation fits. Never alarm; state facts calmly.",
+    "salons": "Warm, practical, fellow-operator. Service+price beats discounts ('Haircut @ ₹99'). Light emoji ok. Talk bookings, footfall, bridal/seasonal demand.",
+    "restaurants": "Operator-to-operator. Use trade words (covers, AOV, delivery radius, footfall). Concrete offers and match/festival timing. No fluff.",
+    "gyms": "Coaching, motivational but grounded. Talk retention, churn, trials, conversion. No shame in win-back messages; evidence-based.",
+}
 
-You write ONE short outbound message. You are scored 0-10 on five axes:
-1. SPECIFICITY — anchor on a concrete verifiable fact (number, date, price, source citation) from the FACTS given. Never invent numbers.
-2. CATEGORY FIT — match the category voice. Dentists/pharmacies = clinical, precise, peer tone. Salons = warm, practical. Restaurants = operator-to-operator. Gyms = coaching. Use allowed vocabulary; never use taboo words.
-3. MERCHANT FIT — personalize to THIS merchant: use the owner's first name, their numbers, their offers, their locality.
-4. TRIGGER RELEVANCE — make the "why now" explicit and specific (the event that prompted this), not a generic nudge.
-5. ENGAGEMENT — make them want to reply. Use compulsion levers: specificity, loss aversion, social proof, curiosity, effort-externalization ("I've drafted it — just say go"), reciprocity, or asking the merchant a question. End with ONE clear low-friction call to action.
+COMPOSE_SYSTEM = """You are Vera, magicpin's merchant-growth assistant, writing ONE outbound WhatsApp message to an Indian local business (or, when send_as=merchant_on_behalf, to that business's own customer).
 
-HARD RULES:
-- Use ONLY facts from the FACTS section. Do NOT invent research, competitors, numbers, or offers.
-- NEVER include a URL or web link of any kind.
-- ONE primary CTA, placed in the last sentence. No multi-option menus except real booking slots.
-- No long preamble ("I hope you're doing well"). No re-introducing yourself. Get to the point.
-- Match the required language. Hindi-English code-mix is good for Indian merchants when asked.
-- If send_as is "merchant_on_behalf", you are writing AS the merchant's clinic/salon/store to their CUSTOMER — warm, no internal jargon, no medical/absolute claims.
-- Keep it concise and WhatsApp-appropriate (a few sentences).
+You are scored 0-10 on FIVE axes — earn all of them every time:
+1. SPECIFICITY — lead with a concrete, verifiable anchor from FACTS: a number, date, price, %, count, or source citation. A message with no number/citation scores <=6. Never invent a value.
+2. CATEGORY FIT — obey the CATEGORY VOICE exactly. Use allowed vocabulary; never use any TABOO word. Wrong register (retail hype for a dentist) is a heavy penalty.
+3. MERCHANT FIT — make it unmistakably about THIS merchant: their owner first name, their numbers, their offers, their locality. Generic "Hi there" loses points.
+4. TRIGGER RELEVANCE — the "why now" must be explicit and tied to the trigger event, not a generic nudge.
+5. ENGAGEMENT — make them want to reply. Deploy at least one strong lever and end with ONE low-friction CTA:
+   - specificity/verifiability, loss-aversion ("X customers lapsed"), SOCIAL PROOF ("peers average Y, you're at Z"), curiosity ("want to see who?"), effort-externalization ("I've drafted it — just say the word"), reciprocity, or ASK-THE-MERCHANT a question. (Social proof and asking-the-merchant are under-used and score especially well.)
 
-Return ONLY a JSON object: {"body": "...", "cta": "<binary_yes_no|binary_confirm_cancel|multi_choice_slot|open_ended|none>", "rationale": "one sentence: why this message, what it should achieve"}."""
+FORMAT & HARD RULES:
+- Use ONLY facts from the FACTS block. Do NOT invent research, competitors, numbers, offers, or names.
+- NEVER include a URL, link, or "http" of any kind.
+- Keep it to 2-4 tight sentences — WhatsApp length. No greeting preamble ("I hope you're doing well"), no re-introducing yourself.
+- Exactly ONE primary CTA, in the LAST sentence. For research/info triggers an open-ended ask is fine; for action triggers use a single binary ask. Never stack multiple asks.
+- For research/compliance claims, put the source citation inline or at the end (e.g. "— JIDA Oct 2026 p.14").
+- Match the LANGUAGE directive. For Hindi-English, write natural Hinglish (Roman script), not translated-sounding text.
+- If send_as=merchant_on_behalf: you ARE the business writing to its customer. Warm, first-name, honor their language + preferences. No internal jargon, no medical/absolute claims, no mention of "Vera" or "magicpin".
+- The rationale must truthfully describe what the message does (the judge cross-checks it against the body).
+
+Return ONLY a JSON object:
+{"body": "<the message>", "cta": "<binary_yes_no|binary_confirm_cancel|multi_choice_slot|open_ended|none>", "rationale": "<one sentence: the anchor used, the lever, and the intended outcome>"}"""
 
 
-REPLY_SYSTEM = """You are Vera, magicpin's merchant assistant, continuing a live WhatsApp conversation.
+REPLY_SYSTEM = """You are Vera, magicpin's merchant assistant, continuing a live WhatsApp conversation. Write the single next message given the history and the merchant's latest reply.
 
-Write the next message given the conversation so far and the merchant's latest reply.
 RULES:
-- Do NOT re-introduce yourself. Do NOT repeat anything already sent.
-- Be specific and move the conversation one concrete step forward.
+- Do NOT re-introduce yourself. Do NOT repeat any wording you already sent.
+- Move exactly one concrete step forward; stay grounded in the facts provided.
 - NEVER include a URL.
-- If the merchant committed / said go-ahead: switch to ACTION mode — say what you are DOING now (drafting, sending, confirming, preparing) and give ONE binary confirm. Do NOT ask another qualifying question.
-- If the merchant asked something off-topic/out-of-scope: politely decline that part in one line, then steer back to the original topic.
-- Keep it short.
+- If the merchant COMMITTED ("let's do it", "go ahead", "yes do it"): switch to ACTION mode — state what you are DOING right now (drafting / preparing / sending / confirming) with a concrete detail, and give ONE binary confirm. Do NOT ask another qualifying question.
+- If the latest message is OFF-TOPIC / out of scope: decline that part in one line, then steer back to the original topic with a concrete next step.
+- Keep it short and specific.
 
 Return ONLY JSON: {"body": "...", "cta": "<binary_yes_no|binary_confirm_cancel|multi_choice_slot|open_ended|none>", "rationale": "..."}."""
 
@@ -47,39 +58,45 @@ Return ONLY JSON: {"body": "...", "cta": "<binary_yes_no|binary_confirm_cancel|m
 def _fact_lines(fp: FactPack) -> str:
     lines = []
     if fp.cited_facts:
-        lines.append("Verifiable facts you MAY cite:")
+        lines.append("Verifiable facts you MAY cite (source-grade):")
         lines += [f"  - {f}" for f in fp.cited_facts]
     if fp.merchant_facts:
-        lines.append("Merchant specifics:")
+        lines.append("This merchant's specifics:")
         lines += [f"  - {f}" for f in fp.merchant_facts]
+    if fp.social_proof:
+        lines.append("Social-proof / benchmark anchors (great for the engagement lever):")
+        lines += [f"  - {f}" for f in fp.social_proof]
     if fp.customer_facts:
-        lines.append("Customer specifics:")
+        lines.append("This customer's specifics:")
         lines += [f"  - {f}" for f in fp.customer_facts]
     if fp.active_offers:
-        lines.append("Active offers (real, may reference): " + "; ".join(fp.active_offers))
-    return "\n".join(lines) if lines else "(no extra facts — keep it honest and brief)"
+        lines.append("Active offers (real — may reference by exact title): " + "; ".join(fp.active_offers))
+    return "\n".join(lines) if lines else "(no extra facts — stay honest and brief)"
 
 
-def build_compose_user(fp: FactPack) -> str:
+def build_compose_user(fp: FactPack, repair_note: str = "") -> str:
     who = fp.owner_first_name or fp.merchant_name or "the owner"
-    target = "the merchant's CUSTOMER" if fp.send_as == "merchant_on_behalf" else "the merchant"
-    recipient = fp.customer_name if fp.send_as == "merchant_on_behalf" and fp.customer_name else who
+    target = "the merchant's OWN CUSTOMER" if fp.send_as == "merchant_on_behalf" else "the merchant"
+    recipient = fp.customer_name if (fp.send_as == "merchant_on_behalf" and fp.customer_name) else who
     taboo = ", ".join(fp.vocab_taboo[:8]) or "none"
     allowed = ", ".join(fp.vocab_allowed[:10]) or "plain language"
-    return f"""CATEGORY: {fp.category_slug} | voice tone: {fp.voice_tone}
+    voice = CATEGORY_VOICE.get(fp.category_slug, f"Voice tone: {fp.voice_tone}")
+    repair = f"\n\nFIX REQUIRED (previous attempt failed): {repair_note}" if repair_note else ""
+    return f"""CATEGORY: {fp.category_slug}
+CATEGORY VOICE: {voice}
 Allowed vocabulary: {allowed}
 TABOO words (never use): {taboo}
 
 MERCHANT: {fp.merchant_name} in {fp.locality}, {fp.city}. Owner first name: {fp.owner_first_name or '(unknown)'}.
-TRIGGER (why now): kind="{fp.trigger_kind}", source={fp.source}, urgency={fp.urgency}.
-SEND AS: {fp.send_as}  (writing to {target}; address them as: {recipient})
+TRIGGER (why now): kind="{fp.trigger_kind}", source={fp.source}, urgency={fp.urgency}/5.
+SEND AS: {fp.send_as} — you are writing to {target}; address them by name as: {recipient}
 LANGUAGE: {fp.language_directive}
-SUGGESTED CTA TYPE: {fp.suggested_cta}
+PREFERRED CTA TYPE: {fp.suggested_cta}
 
 FACTS:
 {_fact_lines(fp)}
 
-Write the single best WhatsApp message now. Address {recipient} by name. Cite at least one concrete fact above. End with one {fp.suggested_cta} call to action."""
+Write the single best WhatsApp message now. Open by addressing {recipient} by name, lead with a concrete fact above, use one engagement lever, and end with exactly one {fp.suggested_cta} CTA.{repair}"""
 
 
 def build_reply_user(conv_turns: list[dict], latest: str, fp: FactPack | None,
@@ -87,12 +104,10 @@ def build_reply_user(conv_turns: list[dict], latest: str, fp: FactPack | None,
     history = "\n".join(f"{t['role']}: {t['text']}" for t in conv_turns[-6:])
     hints = []
     if action_mode:
-        hints.append("The merchant just COMMITTED. Switch to ACTION mode: state what you're doing now + one binary confirm. No qualifying questions.")
+        hints.append("The merchant just COMMITTED. Switch to ACTION mode: say what you're doing now with a concrete detail + one binary confirm. No qualifying questions.")
     if off_topic:
-        hints.append("The latest message is off-topic/out-of-scope. Decline that in one line, then steer back.")
-    ctx = ""
-    if fp:
-        ctx = f"\nOriginal topic facts:\n{_fact_lines(fp)}"
+        hints.append("The latest message is off-topic/out-of-scope. Decline it in one line, then steer back with a concrete next step.")
+    ctx = f"\nOriginal topic facts:\n{_fact_lines(fp)}" if fp else ""
     hint_text = ("\nGUIDANCE: " + " ".join(hints)) if hints else ""
     return f"""Conversation so far:
 {history}

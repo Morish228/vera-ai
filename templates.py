@@ -49,7 +49,9 @@ def render(fp: FactPack) -> dict:
 
     # ── merchant-facing flows ──
     lead = facts[0] if facts else "a quick update on your listing"
-    extra = facts[1] if len(facts) > 1 else ""
+    # prefer a *different-flavored* second anchor: a social-proof/benchmark line
+    pool = (facts[1:] or []) + fp.social_proof
+    extra = pool[0] if pool else ""
     kind = fp.trigger_kind
 
     if kind in ("research_digest", "cde_opportunity", "regulation_change", "category_seasonal"):

@@ -89,13 +89,23 @@ async def tick(body: TickBody):
     trigger_ids = (body.available_triggers or [])[:20]  # judge caps at 20/tick
 
     def _compose_all() -> list[dict]:
+        from concurrent.futures import ThreadPoolExecutor
+        # Compose concurrently (each may make up to 2 LLM calls); commit sequentially.
+        composed: list[Optional[dict]] = [None] * len(trigger_ids)
+        if trigger_ids:
+            with ThreadPoolExecutor(max_workers=min(8, len(trigger_ids))) as ex:
+                futs = {ex.submit(composer.compose_for_trigger, tid): i
+                        for i, tid in enumerate(trigger_ids)}
+                for fut, i in futs.items():
+                    try:
+                        composed[i] = fut.result()
+                    except Exception:
+                        composed[i] = None
         actions: list[dict] = []
         seen_conv: set[str] = set()
-        for tid in trigger_ids:
-            action = composer.compose_for_trigger(tid)
+        for action in composed:  # preserve trigger order, dedup per conversation
             if not action:
                 continue
-            # one action per (merchant, conversation) per tick
             key = action["conversation_id"]
             if key in seen_conv:
                 continue

@@ -44,6 +44,7 @@ class FactPack:
     cited_facts: list[str] = field(default_factory=list)      # from digest/library/alerts
     merchant_facts: list[str] = field(default_factory=list)   # perf, signals, offers
     customer_facts: list[str] = field(default_factory=list)   # relationship, slots
+    social_proof: list[str] = field(default_factory=list)     # peer benchmarks, aggregates
 
     active_offers: list[str] = field(default_factory=list)
     catalog_offers: list[str] = field(default_factory=list)
@@ -53,7 +54,8 @@ class FactPack:
 
     def has_anchor(self) -> bool:
         """Do we have at least one concrete thing to say?"""
-        return bool(self.cited_facts or self.merchant_facts or self.customer_facts)
+        return bool(self.cited_facts or self.merchant_facts
+                    or self.customer_facts or self.social_proof)
 
 
 # ─────────────────────────── helpers ───────────────────────────
@@ -209,8 +211,58 @@ def resolve(trigger: dict, merchant: dict, category: dict,
     if customer:
         _customer_facts(fp, customer, payload)
 
+    # ── social proof: peer benchmarks + roster aggregates + review themes ──
+    _social_proof(fp, merchant, category)
+
     fp.suggested_cta, fp.template_name = _cta_and_template(fp.trigger_kind, fp.send_as)
     return fp
+
+
+def _social_proof(fp: FactPack, merchant: dict, category: dict) -> None:
+    """Peer benchmarks (social-proof lever), roster aggregates, review themes,
+    and trend/seasonal signals — the under-used levers the brief flags as high value."""
+    perf = merchant.get("performance", {})
+    peer = category.get("peer_stats", {})
+
+    # peer comparison on the most decision-relevant metric for this trigger
+    kind = fp.trigger_kind
+    if peer:
+        if kind in ("perf_dip", "seasonal_perf_dip", "competitor_opened") and peer.get("avg_calls_30d"):
+            my = perf.get("calls")
+            if my is not None:
+                fp.social_proof.append(f"peers in your city average {peer['avg_calls_30d']} calls/mo; you're at {my}")
+        elif peer.get("avg_ctr") and perf.get("ctr") is not None:
+            fp.social_proof.append(f"peer median listing CTR is {_pct(peer['avg_ctr'])}; yours is {_pct(perf['ctr'])}")
+        if peer.get("avg_post_freq_days"):
+            fp.social_proof.append(f"top peers post every ~{peer['avg_post_freq_days']} days")
+
+    # roster aggregates (loss-aversion + specificity)
+    agg = merchant.get("customer_aggregate", {})
+    if agg.get("lapsed_180d_plus"):
+        fp.social_proof.append(f"{agg['lapsed_180d_plus']} customers lapsed 180+ days (win-back pool)")
+    elif agg.get("lapsed_90d_plus"):
+        fp.social_proof.append(f"{agg['lapsed_90d_plus']} customers lapsed 90+ days")
+    if agg.get("chronic_rx_count"):
+        fp.social_proof.append(f"{agg['chronic_rx_count']} chronic-Rx customers on file")
+    if agg.get("high_risk_adult_count") and kind not in ("research_digest",):
+        fp.social_proof.append(f"{agg['high_risk_adult_count']} high-risk adults on roster")
+
+    # a notable negative review theme worth addressing (only when relevant)
+    if kind not in ("recall_due", "chronic_refill_due"):
+        for rt in merchant.get("review_themes", []) or []:
+            if rt.get("sentiment") == "neg" and rt.get("occurrences_30d", 0) >= 2:
+                q = f' e.g. "{rt["common_quote"]}"' if rt.get("common_quote") else ""
+                fp.social_proof.append(
+                    f"{rt['occurrences_30d']} reviews this month flag '{rt['theme'].replace('_',' ')}'{q}")
+                break
+
+    # trend / seasonal signal when the trigger is about trends or timing
+    if kind in ("category_trend_movement", "category_seasonal", "festival_upcoming",
+                "curious_ask_due", "seasonal_perf_dip"):
+        for ts in category.get("trend_signals", []) or []:
+            if ts.get("query") and ts.get("delta_yoy"):
+                fp.social_proof.append(f"'{ts['query']}' searches {'+' if ts['delta_yoy']>=0 else ''}{_pct(ts['delta_yoy'])} YoY")
+                break
 
 
 def _kind_facts(fp: FactPack, trigger: dict, payload: dict, merchant: dict,
