@@ -88,7 +88,8 @@ Allowed vocabulary: {allowed}
 TABOO words (never use): {taboo}
 
 MERCHANT: {fp.merchant_name} in {fp.locality}, {fp.city}. Owner first name: {fp.owner_first_name or '(unknown)'}.
-TRIGGER (why now): kind="{fp.trigger_kind}", source={fp.source}, urgency={fp.urgency}/5.
+WHY NOW (the trigger — your opening sentence MUST make this the reason you're messaging): {fp.why_now or fp.trigger_kind}
+(trigger kind="{fp.trigger_kind}", source={fp.source}, urgency={fp.urgency}/5)
 SEND AS: {fp.send_as} — you are writing to {target}; address them by name as: {recipient}
 LANGUAGE: {fp.language_directive}
 PREFERRED CTA TYPE: {fp.suggested_cta}
@@ -96,7 +97,7 @@ PREFERRED CTA TYPE: {fp.suggested_cta}
 FACTS:
 {_fact_lines(fp)}
 
-Write the single best WhatsApp message now. Open by addressing {recipient} by name, lead with a concrete fact above, use one engagement lever, and end with exactly one {fp.suggested_cta} CTA.{repair}"""
+Write the single best WhatsApp message now. Open by addressing {recipient} by name and tie the FIRST sentence to WHY NOW (the trigger event) with a concrete fact from FACTS; then add one engagement lever, and end with exactly one {fp.suggested_cta} CTA. Do NOT open with generic performance stats unless the trigger itself is about performance.{repair}"""
 
 
 def build_reply_user(conv_turns: list[dict], latest: str, fp: FactPack | None,
