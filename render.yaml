@@ -1,0 +1,21 @@
+# Render.com one-click web service.
+# Deploy: push bot/ to a repo, "New + > Blueprint", point at this file.
+# Set GROQ_API_KEY (and optionally GEMINI_API_KEY) in the dashboard as secrets.
+services:
+  - type: web
+    name: vera-merchant-bot
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /v1/healthz
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
+      - key: TEAM_NAME
+        value: Team Vera
+      - key: CONTACT_EMAIL
+        sync: false

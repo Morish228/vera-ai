@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+env/
+
+# secrets — never commit keys
+.env
+*.key
+
+# local artifacts
+/tmp/
+*.log
